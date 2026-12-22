@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Personal files
+config.toml
+gearvr-remote.log*
+
+# Not published yet: the desk dock is untested, and recordings are personal
+dock/
+dump.txt
+slow.txt
