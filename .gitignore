@@ -13,3 +13,4 @@ dump.txt
 slow.txt
 build/
 dist/
+*.zip
