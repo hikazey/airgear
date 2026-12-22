@@ -10,10 +10,12 @@ import sys
 import threading
 from pathlib import Path
 
+from gearvr import child
+
 
 class Laser:
     def __init__(self, color: str, size: int):
-        self._command = [sys.executable, "-m", "gearvr.laser", color, str(size)]
+        self._command = child.command("gearvr.laser", color, str(size))
         self._process: subprocess.Popen | None = None
         self._left_over = [0.0, 0.0]
 
@@ -155,5 +157,9 @@ def run(color: str, size: int) -> None:
         user32.DispatchMessageW(ctypes.byref(message))
 
 
+def main(args: list[str]) -> None:
+    run(args[0], int(args[1]))
+
+
 if __name__ == "__main__":
-    run(sys.argv[1], int(sys.argv[2]))
+    main(sys.argv[1:])

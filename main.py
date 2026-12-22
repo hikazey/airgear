@@ -16,8 +16,10 @@ from gearvr import ble
 from gearvr.decode import BUTTONS, Packet, decode
 from gearvr.idle import LastUse
 
-DEFAULT_CONFIG = Path(__file__).parent / "config.toml"
-LOG_FILE = Path(__file__).parent / "airgear.log"
+# Next to main.py, or to AirGear.exe in the built app.
+APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).parent
+DEFAULT_CONFIG = APP_DIR / "config.toml"
+LOG_FILE = APP_DIR / "airgear.log"
 log_file = logging.getLogger("gearvr.session")
 status_listeners = []  # called with each message, such as the tray's status line
 LOW_BATTERY_COLOR = "#d0342c"
@@ -283,6 +285,10 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--child"]:  # the built exe starting its label or laser
+        from gearvr import child
+        child.run(sys.argv[2], sys.argv[3:])
+        return 0
     args = parse_args()
     # Started with pythonw.exe, as by "Start with Windows", there is no console.
     console = [logging.StreamHandler()] if sys.stderr else [logging.NullHandler()]
@@ -303,8 +309,10 @@ def main() -> int:
     except (KeyboardInterrupt, asyncio.CancelledError):  # Ctrl+C, or Quit in the tray menu
         return 0
     except (BleakError, OSError) as e:
-        print(f"Bluetooth error: {e}", file=sys.stderr)
-        return 1
+        return complain(f"Bluetooth error: {e}")
+    except Exception:
+        log_file.exception("The app stopped because of an error")  # no console in the exe
+        raise
 
 
 if __name__ == "__main__":

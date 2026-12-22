@@ -11,3 +11,5 @@ config.toml
 dock/
 dump.txt
 slow.txt
+build/
+dist/

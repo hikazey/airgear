@@ -5,7 +5,11 @@ computer.
 
 ## Install
 
-Needs Python 3.11 or newer.
+On Windows, download AirGear-windows.zip from the releases page, unzip it anywhere
+and run AirGear.exe. It needs no Python. Put `config.toml` next to the exe to
+change the settings; `airgear.log` is written there too.
+
+To run it from source instead, you need Python 3.11 or newer.
 
     python -m venv .venv
     .venv\Scripts\activate          (Windows)
@@ -127,6 +131,13 @@ It reconnects by itself if the connection drops.
 
     pip install pytest
     python -m pytest
+
+## Build the exe
+
+    pip install pyinstaller
+    pyinstaller --noconfirm airgear.spec
+
+The app ends up in `dist\AirGear`.
 
 ## Credits
 

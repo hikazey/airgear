@@ -83,6 +83,8 @@ class Tray:
 
 def _command() -> str:
     """Starts the app without a console window."""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     return f'"{pythonw}" "{MAIN}"'
 

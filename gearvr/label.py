@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from gearvr import child
+
 
 class Label:
     def __init__(self, seconds: float):
@@ -23,7 +25,7 @@ class Label:
             else {"start_new_session": True}
         )
         self._process = subprocess.Popen(
-            [sys.executable, "-m", "gearvr.label", text, color, str(self._seconds)],
+            child.command("gearvr.label", text, color, str(self._seconds)),
             cwd=Path(__file__).parent.parent,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             **options,
@@ -157,6 +159,10 @@ def show_tk(text: str, color: str, seconds: float) -> None:
     root.mainloop()
 
 
-if __name__ == "__main__":
+def main(args: list[str]) -> None:
     show = show_windows if sys.platform == "win32" else show_tk
-    show(sys.argv[1], sys.argv[2], float(sys.argv[3]))
+    show(args[0], args[1], float(args[2]))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
