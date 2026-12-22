@@ -10,7 +10,8 @@ log = logging.getLogger(__name__)
 
 MAIN = Path(__file__).parent.parent / "main.py"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-RUN_NAME = "Gear VR remote"
+RUN_NAME = "AirGear"
+OLD_RUN_NAME = "Gear VR remote"  # before the app was renamed
 
 
 def icon_image(color: str, low_battery: bool):
@@ -45,7 +46,7 @@ class Tray:
             return lambda _: self.profile == name
 
         self._icon = pystray.Icon(
-            "gearvr-remote", icon_image("#555555", False), "Gear VR remote",
+            "airgear", icon_image("#555555", False), "AirGear",
             menu(
                 item(lambda _: self.status, None, enabled=False),
                 item(lambda _: f"Battery: {self.battery}%" if self.battery is not None
@@ -73,7 +74,7 @@ class Tray:
         battery_text = f", battery {self.battery}%" if self.battery is not None else ""
         self._icon.icon = icon_image(self._colors[self.profile], low)
         # Windows cuts the tooltip off at 127 characters.
-        self._icon.title = f"Gear VR remote: {self.profile}{battery_text}\n{self.status}"[:127]
+        self._icon.title = f"AirGear: {self.profile}{battery_text}\n{self.status}"[:127]
         self._icon.update_menu()
 
     def close(self) -> None:
@@ -84,6 +85,22 @@ def _command() -> str:
     """Starts the app without a console window."""
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     return f'"{pythonw}" "{MAIN}"'
+
+
+def move_old_autostart() -> None:
+    """Start with Windows, if it was switched on under the app's old name."""
+    if sys.platform != "win32":
+        return
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0,
+                            winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
+            winreg.QueryValueEx(key, OLD_RUN_NAME)
+            winreg.DeleteValue(key, OLD_RUN_NAME)
+    except OSError:
+        return  # not there
+    set_autostart(True)
 
 
 def autostart() -> bool:
@@ -124,5 +141,5 @@ def already_running() -> bool:
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
-    _instance = kernel32.CreateMutexW(None, False, "Local\\GearVRRemote")
+    _instance = kernel32.CreateMutexW(None, False, "Local\\AirGear")
     return ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS

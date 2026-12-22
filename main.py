@@ -17,7 +17,7 @@ from gearvr.decode import BUTTONS, Packet, decode
 from gearvr.idle import LastUse
 
 DEFAULT_CONFIG = Path(__file__).parent / "config.toml"
-LOG_FILE = Path(__file__).parent / "gearvr-remote.log"
+LOG_FILE = Path(__file__).parent / "airgear.log"
 log_file = logging.getLogger("gearvr.session")
 status_listeners = []  # called with each message, such as the tray's status line
 LOW_BATTERY_COLOR = "#d0342c"
@@ -132,9 +132,10 @@ async def run_remote(args) -> int:
         return complain(f"Config error: {e}")
     label = Label(settings["label"]["seconds"])
     if tray.already_running():
-        label.show("Gear VR remote is already running", "#555555")
+        label.show("AirGear is already running", "#555555")
         return complain("The app is already running. Look for its icon by the clock.")
 
+    tray.move_old_autostart()
     laser = Laser(settings["laser"]["color"], settings["laser"]["size"])
     icon = None
 

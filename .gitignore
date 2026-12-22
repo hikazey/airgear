@@ -5,7 +5,7 @@ __pycache__/
 
 # Personal files
 config.toml
-gearvr-remote.log*
+*.log*
 
 # Not published yet: the desk dock is untested, and recordings are personal
 dock/

@@ -1,6 +1,7 @@
-# gearvr-remote
+# AirGear
 
-Use a Samsung Gear VR Controller (ET-YO324) as a mouse or remote for a computer.
+Use a Samsung Gear VR Controller (ET-YO324) as a mouse, air mouse or remote for a
+computer.
 
 ## Install
 
@@ -49,7 +50,7 @@ its batteries (two AAAs, rated for about 80 hours of use). Press any button to w
 the app reconnects by itself within a few seconds.
 
 What the app shows while connecting and reconnecting is also written, with the time,
-to `gearvr-remote.log` next to `main.py`.
+to `airgear.log` next to `main.py`.
 
 | | mouse | presentation | media |
 |---|---|---|---|
