@@ -1,0 +1,130 @@
+# Copy this file to config.toml and edit the copy. Anything you leave out of
+# config.toml keeps the value from this file.
+
+profile = "mouse"       # the profile to start with
+
+[switch]
+button = "home"         # hold this button to change to the next profile
+hold_seconds = 0.8      # a shorter press does the button's normal action. Keep this well
+                        # below 4: holding Home that long erases the Bluetooth pairing
+profiles = ["mouse", "presentation", "media"]    # the ones to go through, in order
+
+[hold]
+seconds = 0.6           # for the "_hold" actions in the profiles, such as back_hold
+
+[label]
+show = true             # show the name on screen when the profile or air mode changes
+seconds = 2
+
+[pointer]
+sensitivity = 0.6       # screen pixels per touchpad unit (the pad is about 315 wide)
+acceleration = 2.5      # extra speed for fast swipes; 0 turns it off
+smoothing = 0.06        # seconds; evens out the pad's jumps in slow movement, 0 turns it off
+deadzone = 2            # movement needed before a resting finger moves the cursor
+click_slop = 12         # movement ignored while clicking the pad, so clicks don't slip
+
+# Air mouse: with pad = "pointer", press the trigger and the pad together to move the
+# cursor by turning the controller. Press them together again for the touchpad.
+[air]
+color = "#2e9e4f"       # of the on-screen label
+sensitivity = 35        # screen pixels per degree
+smoothing = 0.05        # seconds; more is steadier but lags behind
+steadiness = 4          # movement slower than this (degrees per second) is damped
+drag_degrees = 1.5      # movement ignored while clicking the pad, so clicks don't slip
+scroll_degrees = 3      # tilt per scroll step while scrolling
+
+# Drag lock: with pad = "pointer", a tap of this button holds the left mouse button
+# down, so you can select text or drag with several light swipes. Tap again to let go.
+# Meanwhile, clicking the pad's centre also lets go, and clicking its edges changes
+# the selected text by one letter (left, right) or line (up, down).
+[drag]
+button = "trigger"      # has to be free: "none" in the profile, or used for scrolling
+tap_seconds = 0.3       # a longer press is not a tap
+keep_row = true         # ignore small up and down movements while dragging sideways
+edge = 100              # distance from the pad's centre that counts as its edge (max 157)
+color = "#d0342c"       # of the on-screen label
+
+[scroll]
+method = "hold"         # "hold": hold hold_button and swipe up or down, or tilt in air mode
+                        # "edge": swipe along the pad's rim, clockwise scrolls down
+                        # "off"
+reverse = false
+edge_width = 30         # width of the rim, in touchpad units
+edge_degrees = 15       # degrees along the rim per scroll step
+hold_button = "trigger" # with "hold", this button does nothing else while pad = "pointer"
+hold_distance = 20      # touchpad units per scroll step
+
+[swipe]
+distance = 80           # touchpad units before a swipe counts
+
+# The laser pointer: hold a button set to "laser" to show a dot that follows the
+# controller as you point it, like the air mouse. The cursor stays where it is.
+[laser]
+color = "#ff2a2a"
+size = 18               # pixels across, at 100% screen scaling
+sensitivity = 35        # screen pixels per degree
+
+[battery]
+warn_below = 15         # percent; a red label says so, at most once an hour
+
+[tray]
+show = true             # an icon by the clock, with a menu: profile, battery, start with
+                        # Windows, quit
+
+# Profiles. "pad" is what the touchpad does:
+#   "pointer"  slide a finger to move the cursor, or use the air mouse, see [air]
+#   "swipe"    swipes do the actions below
+#   "none"
+#
+# Buttons: trigger, touchpad, back, home, volume_up, volume_down
+# Swipes (when pad = "swipe"): swipe_left, swipe_right, swipe_up, swipe_down
+#
+# "color" is the background of the on-screen label, as "#rrggbb".
+#
+# A button can also do something else when held, with "<button>_hold", for example
+# back_hold = "cmd+h". Then its normal action only happens when it is let go quickly.
+#
+# Each button and swipe can be:
+#   "mouse:left", "mouse:right", "mouse:middle"   held for as long as the button is
+#   a key:    "a", "f5", "page_down", "esc", "media_play_pause"
+#   a combo:  "alt+left", "ctrl+shift+t"
+#   "laser"   see [laser]
+#   "none"
+# "cmd" is the Windows key, or Command on a Mac. All key names:
+# https://pynput.readthedocs.io/en/latest/keyboard.html#pynput.keyboard.Key
+
+[profiles.mouse]
+color = "#2f6fde"
+pad = "pointer"
+touchpad = "mouse:left" # keep it pressed while moving to drag
+trigger = "none"        # used for scrolling, see [scroll]
+back = "mouse:right"
+back_hold = "cmd+h"     # voice typing in Windows
+home = "cmd"
+volume_up = "media_volume_up"
+volume_down = "media_volume_down"
+
+[profiles.presentation]
+color = "#e8850c"
+pad = "swipe"
+swipe_left = "page_down"
+swipe_right = "page_up"
+touchpad = "page_down"
+trigger = "laser"
+back = "page_up"
+home = "none"
+volume_up = "page_down"
+volume_down = "page_up"
+
+[profiles.media]
+color = "#8a4fd0"
+pad = "swipe"
+swipe_left = "media_previous"
+swipe_right = "media_next"
+touchpad = "media_play_pause"
+trigger = "media_play_pause"
+back = "alt+left"
+back_hold = "cmd+h"
+home = "cmd"
+volume_up = "media_volume_up"
+volume_down = "media_volume_down"
