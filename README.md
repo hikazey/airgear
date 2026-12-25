@@ -90,12 +90,14 @@ itself stays put. `[laser]` sets its colour, size and speed. Windows only.
 an action for holding it, like `back_hold = "cmd+h"`; its normal action then happens when
 it is let go quickly.
 
-**Talk mode:** hold Home for a second in the mouse profile. Click into a text box, such as
-a chat, then hold the trigger, speak, and let go. Dictation starts as soon as you press.
-The Claude desktop app uses its own dictation (Ctrl+D), other programs Windows' voice
-typing, see `[talk]`. Nothing is sent for you. The pad and other buttons work as in the
-mouse profile, but the trigger has no drag lock or scrolling, and there is no air mouse.
-Press the top third of the pad to send the message (Enter); elsewhere it clicks.
+**Talk mode:** hold Home for a second in the mouse profile. Hold the trigger, speak, and
+let go. Dictation starts as soon as you press, and uses the Claude desktop app's own
+(Ctrl+D). The words go into Claude, whichever window you are in: from another one, Claude
+comes to the front for a moment to start and to stop. Nothing is sent for you. The pad and
+other buttons work as in the mouse profile, but the trigger has no drag lock or scrolling,
+and there is no air mouse.
+Press the top third of the pad to send the message (Enter in Claude); elsewhere it
+clicks.
 Back deletes the last word (Ctrl+Backspace), and keeps deleting while you hold it.
 Windows only.
 

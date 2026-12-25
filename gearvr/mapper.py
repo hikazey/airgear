@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 from pynput import keyboard, mouse
 
-from . import mic
+from . import focus, mic
 from .config import SWIPES, ConfigError
 from .decode import BUTTONS, Packet
 from .motion import Motion
@@ -62,19 +62,9 @@ class Output:
         if self._laser:
             self._laser.move(dx, dy)
 
-    def focused_app(self) -> str:
-        """The file name of the program in front, such as "claude.exe". Windows only."""
-        if sys.platform != "win32":
-            return ""
-        import ctypes
-        from ctypes import wintypes
-
-        user32 = ctypes.WinDLL("user32")
-        user32.GetForegroundWindow.restype = wintypes.HWND
-        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
-        return mic.process_name(pid.value)
+    def visit(self, app: str, act: Callable[[], None]) -> bool:
+        """Run act with that program in front, then go back. False if it cannot be."""
+        return focus.visit(app, act)
 
     def mic_on(self, app: str) -> bool | None:
         """Whether that program is recording, or None if that cannot be told."""
@@ -162,7 +152,6 @@ class Mapper:
         }
         self._hold_seconds = config["hold"]["seconds"]
         self._claude_keys = parse_action(config["talk"]["claude_keys"])
-        self._other_keys = parse_action(config["talk"]["other_keys"])
         self._send_keys = parse_action(config["talk"]["send_keys"])
         self._send_top = config["talk"]["send_top"]
         self._laser_config = config["laser"]
@@ -180,7 +169,6 @@ class Mapper:
         self._mic_seen = False  # the microphone has been seen recording, so can be trusted
         self._mic_sent = self._mic_checked = -math.inf
         self._mic_tries = 0
-        self._dictate_keys: list = []  # what started it, and so what stops it
         self._now = 0.0
         self._reset()
 
@@ -214,8 +202,7 @@ class Mapper:
             if name:
                 self._release(name)
         # No more packets may come, so there is no waiting to stop the dictation.
-        if self._mic_asked and self._may_send():
-            self._tap_keys(self._dictate_keys)
+        if self._mic_asked and self._tap_claude(self._claude_keys):
             self._mic_asked = False
         self._mic_pending = False
         self._reset()
@@ -258,7 +245,7 @@ class Mapper:
             self._sync_dictation()
         if self._send_due is not None and now >= self._send_due and not self._mic_pending:
             self._send_due = None
-            self._tap_keys(self._send_keys)
+            self._tap_claude(self._send_keys)
 
         if packet.touch is None:
             self._end_touch()
@@ -490,9 +477,6 @@ class Mapper:
         self._dictate_button = name
         self._send_due = None
         self._tap_since = None  # no longer a tap, however long tap_seconds is
-        keys = self._claude_keys if self._out.focused_app() == CLAUDE else self._other_keys
-        if keys != self._dictate_keys:
-            self._dictate_keys, self._mic_asked = keys, False
         self._want_dictation(True)
 
     def _stop_dictation(self) -> None:
@@ -504,9 +488,10 @@ class Mapper:
         self._mic_checked = -math.inf
         self._sync_dictation()
 
-    def _may_send(self) -> bool:
-        # Elsewhere Claude's keys mean something else: Ctrl+D closes a terminal.
-        return self._dictate_keys != self._claude_keys or self._out.focused_app() == CLAUDE
+    def _tap_claude(self, keys: list) -> bool:
+        """Press keys in Claude, wherever the focus is. Never anywhere else, where they
+        mean something else: Ctrl+D closes a terminal."""
+        return self._out.visit(CLAUDE, lambda: self._tap_keys(keys))
 
     def _sync_dictation(self) -> None:
         """Press the dictation keys if that is what it takes to get what is wanted."""
@@ -514,8 +499,7 @@ class Mapper:
         if since < MIC_GAP or self._now - self._mic_checked < MIC_POLL:
             return
         self._mic_checked = self._now
-        claude = self._dictate_keys == self._claude_keys
-        on = self._out.mic_on(CLAUDE) if claude else None
+        on = self._out.mic_on(CLAUDE)
         self._mic_seen = self._mic_seen or on is True
         if on is None:
             on = self._mic_asked  # nothing to go by but the keys pressed so far
@@ -527,10 +511,13 @@ class Mapper:
             self._mic_asked, self._mic_pending = on, False
         elif self._mic_tries >= MIC_TRIES:
             self._mic_pending = False
-        elif self._may_send():
+        else:
             log.info("Dictation: %s", "start" if self._mic_want else "stop")
-            self._tap_keys(self._dictate_keys)
-            self._mic_asked, self._mic_sent = self._mic_want, self._now
+            if self._tap_claude(self._claude_keys):
+                self._mic_asked = self._mic_want
+            else:
+                log.info("Claude's window could not be brought to the front")
+            self._mic_sent = self._now
             self._mic_tries += 1
 
     def _next_profile(self) -> None:

@@ -18,8 +18,17 @@ class FakeOutput:
         self.events = []
         self.app = "claude.exe"
 
-    def focused_app(self):
-        return self.app
+    reachable = True  # whether Claude's window can be brought to the front
+
+    def visit(self, app, act):
+        if not self.reachable:
+            return False
+        if self.app != app:
+            self.events.append(("to", app))
+        act()
+        if self.app != app:
+            self.events.append(("to", self.app))
+        return True
 
     def mic_on(self, app):
         return self.mic
@@ -640,7 +649,7 @@ def chord(modifier, letter):
 
 
 CTRL_D = chord(Key.ctrl, "d")
-WIN_H = chord(Key.cmd, "h")
+ENTER = [("press", Key.enter), ("release", Key.enter)]
 
 
 def test_the_trigger_talks_at_once_in_talk_mode():
@@ -682,20 +691,27 @@ def test_changing_profile_or_losing_the_controller_stops_talking():
         assert rig.others() == CTRL_D * 2
 
 
-def test_other_programs_get_windows_voice_typing():
-    rig = Rig("talk")
-    rig.out.app = "notepad.exe"
-    rig.send("trigger", seconds=1)
-    rig.send()
-    assert rig.others() == WIN_H * 2
+def visit(keys, back="godot.exe"):
+    return [("to", "claude.exe"), *keys, ("to", back)]
 
 
-def test_claude_keys_are_not_sent_to_another_program():
+def test_from_another_window_talking_visits_claude_and_comes_back():
     rig = Rig("talk")
+    rig.out.app = "godot.exe"
     rig.send("trigger", seconds=1)
-    rig.out.app = "windowsterminal.exe"
+    assert rig.others() == visit(CTRL_D)
     rig.send()
-    assert rig.others() == CTRL_D
+    assert rig.others() == visit(CTRL_D) * 2
+
+
+def test_no_keys_are_pressed_if_claude_cannot_be_brought_forward():
+    rig = Rig("talk")
+    rig.out.app = "godot.exe"
+    rig.out.reachable = False
+    rig.send("trigger", seconds=3)
+    rig.send(seconds=3)
+    rig.mapper.release_all()
+    assert rig.others() == []
 
 
 def test_the_mouse_profile_trigger_does_not_talk():
@@ -847,3 +863,11 @@ def test_sending_can_be_turned_off():
     rig = Rig("talk", talk={"send_keys": "none"})
     press_pad(rig, TOP)
     assert rig.others() == CLICK
+
+
+def test_the_top_of_the_pad_sends_in_claude_from_another_window():
+    rig = Rig("talk")
+    rig.out.app = "godot.exe"
+    rig.send("touchpad", touch=(150, 40), seconds=0.3)
+    rig.send(seconds=1)
+    assert rig.others() == visit(ENTER)

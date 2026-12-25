@@ -13,11 +13,10 @@ profiles = ["mouse", "talk", "presentation", "media"]    # the ones to go throug
 seconds = 0.6           # for the "_hold" actions in the profiles, such as back_hold
 
 # Holding a button set to "dictate" records until you let go, as in the "talk" profile.
-# In the Claude desktop app it uses Claude's own dictation, in other programs Windows'
-# voice typing.
+# It uses the Claude desktop app's dictation. From any other window, Claude is brought to
+# the front just long enough to start or stop, and then you are back where you were.
 [talk]
 claude_keys = "ctrl+d"  # starts and stops dictation in Claude
-other_keys = "cmd+h"    # the same elsewhere; "none" to talk in Claude only
 send_keys = "enter"     # pressing the top of the pad sends the message; "none" keeps it
                         # a click
 send_top = 100          # how far down from the pad's top edge that reaches (it is 315 tall)
