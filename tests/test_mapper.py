@@ -16,6 +16,15 @@ FLAT = (0, 2.2, 9.6)  # as recorded on a desk
 class FakeOutput:
     def __init__(self):
         self.events = []
+        self.app = "claude.exe"
+
+    def focused_app(self):
+        return self.app
+
+    def mic_on(self, app):
+        return self.mic
+
+    mic = None  # cannot be told, unless a test sets it
 
     def move(self, dx, dy):
         self.events.append(("move", dx, dy))
@@ -225,10 +234,10 @@ def test_short_home_press_acts_on_release():
 def test_holding_home_switches_profile_once():
     rig = Rig()
     rig.send("home", seconds=1.0)
-    assert rig.mapper.profile == "presentation"
+    assert rig.mapper.profile == "talk"
     rig.send("home", seconds=2.0)
     rig.send()
-    assert rig.mapper.profile == "presentation"
+    assert rig.mapper.profile == "talk"
     assert rig.others() == []
 
 
@@ -412,7 +421,7 @@ def test_changing_profile_ends_the_air_mouse():
     rig.send("home", seconds=1)
     rig.send()
     rig.send(seconds=0.3, gyro=TURN_RIGHT)
-    assert names(rig) == ["air", "presentation"]
+    assert names(rig) == ["air", "talk"]
     assert rig.moved() == (0, 0)
 
 
@@ -623,3 +632,218 @@ def test_set_profile():
     assert names(rig) == ["media"]
     rig.mapper.set_profile("media")
     assert names(rig) == ["media"]
+
+
+def chord(modifier, letter):
+    key = KeyCode.from_char(letter)
+    return [("press", modifier), ("press", key), ("release", key), ("release", modifier)]
+
+
+CTRL_D = chord(Key.ctrl, "d")
+WIN_H = chord(Key.cmd, "h")
+
+
+def test_the_trigger_talks_at_once_in_talk_mode():
+    rig = Rig("talk")
+    rig.send("trigger")
+    assert rig.others() == CTRL_D
+    rig.send("trigger", seconds=2)
+    rig.send()
+    assert rig.others() == CTRL_D * 2
+    assert rig.shown == []
+
+
+def test_the_pad_does_not_scroll_while_talking():
+    rig = Rig("talk")
+    rig.swipe(*line((150, 100), (150, 200)), buttons=("trigger",))
+    rig.send()
+    assert rig.scrolled() == 0
+    assert rig.moved()[1] > 0
+    assert rig.others() == CTRL_D * 2
+
+
+def test_clicking_the_pad_while_talking_does_not_end_it():
+    rig = Rig("talk")
+    rig.send("trigger", seconds=0.5)
+    rig.send("trigger", "touchpad", touch=(150, 150), seconds=0.5)
+    rig.send("trigger")
+    assert rig.others() == CTRL_D + [("press", Button.left), ("release", Button.left)]
+    assert rig.shown == []
+
+
+def test_changing_profile_or_losing_the_controller_stops_talking():
+    for stop in ("release_all", "set_profile"):
+        rig = Rig("talk")
+        rig.send("trigger", seconds=1)
+        if stop == "release_all":
+            rig.mapper.release_all()
+        else:
+            rig.mapper.set_profile("mouse")
+        assert rig.others() == CTRL_D * 2
+
+
+def test_other_programs_get_windows_voice_typing():
+    rig = Rig("talk")
+    rig.out.app = "notepad.exe"
+    rig.send("trigger", seconds=1)
+    rig.send()
+    assert rig.others() == WIN_H * 2
+
+
+def test_claude_keys_are_not_sent_to_another_program():
+    rig = Rig("talk")
+    rig.send("trigger", seconds=1)
+    rig.out.app = "windowsterminal.exe"
+    rig.send()
+    assert rig.others() == CTRL_D
+
+
+def test_the_mouse_profile_trigger_does_not_talk():
+    rig = Rig()
+    rig.send("trigger", seconds=2)
+    rig.send()
+    assert rig.others() == []
+
+
+class SlowClaude(FakeOutput):
+    """Opens and closes the microphone a while after Ctrl+D, and misses one in between."""
+
+    def __init__(self, rig):
+        super().__init__()
+        self.rig, self.mic, self.due, self.lost = rig, False, None, 0
+
+    def mic_on(self, app):
+        if self.due is not None and self.rig.now >= self.due:
+            self.mic, self.due = not self.mic, None
+        return self.mic
+
+    def press(self, key):
+        super().press(key)
+        if key == KeyCode.from_char("d"):
+            if self.due is None:
+                self.due = self.rig.now + 0.8
+            else:
+                self.lost += 1
+
+
+def slow_rig():
+    rig = Rig("talk")
+    rig.out = rig.mapper._out = SlowClaude(rig)
+    return rig
+
+
+@pytest.mark.parametrize("seconds", [0.02, 0.15, 0.4, 0.9, 1.3])
+def test_spamming_the_trigger_never_leaves_it_the_wrong_way_round(seconds):
+    rig = slow_rig()
+    for _ in range(15):
+        rig.send("trigger", seconds=seconds)
+        rig.send(seconds=seconds)
+    rig.send(seconds=6)
+    assert rig.out.mic_on("claude.exe") is False
+    rig.send("trigger", seconds=3)
+    assert rig.out.mic_on("claude.exe") is True
+    rig.send(seconds=3)
+    assert rig.out.mic_on("claude.exe") is False
+    assert rig.out.lost == 0
+
+
+def test_a_short_press_stops_once_claude_has_started():
+    rig = slow_rig()
+    rig.send("trigger", seconds=0.1)
+    rig.send(seconds=0.5)
+    assert rig.others() == CTRL_D  # too soon to stop: Claude would miss it
+    rig.send(seconds=2)
+    assert rig.others() == CTRL_D * 2
+    assert rig.out.mic is False
+
+
+def test_dictation_left_on_is_put_right_by_the_next_press():
+    rig = slow_rig()
+    rig.send("trigger", seconds=3)
+    rig.send(seconds=3)
+    rig.out.mic = True  # started by hand
+    rig.send("trigger", seconds=3)
+    assert rig.others() == CTRL_D * 2  # already on: nothing to press
+    rig.send(seconds=3)
+    assert rig.others() == CTRL_D * 3
+    assert rig.out.mic is False
+
+
+CTRL_BACKSPACE = [("press", Key.ctrl), ("press", Key.backspace),
+                  ("release", Key.backspace), ("release", Key.ctrl)]
+
+
+def test_back_deletes_one_word():
+    rig = Rig("talk")
+    rig.send("back", seconds=0.2)
+    rig.send(seconds=1)
+    assert rig.others() == CTRL_BACKSPACE
+
+
+def test_holding_back_keeps_deleting_until_let_go():
+    rig = Rig("talk")
+    rig.send("back", seconds=1)
+    words = len(rig.others()) // 4
+    assert 5 <= words <= 7
+    assert rig.others() == CTRL_BACKSPACE * words
+    rig.send(seconds=1)
+    assert rig.others() == CTRL_BACKSPACE * words
+
+
+ENTER = [("press", Key.enter), ("release", Key.enter)]
+CLICK = [("press", Button.left), ("release", Button.left)]
+TOP, MIDDLE = (157, 40), (157, 160)
+
+
+def press_pad(rig, touch):
+    rig.send("touchpad", touch=touch, seconds=0.1)
+    rig.send(seconds=1)
+
+
+def test_the_top_of_the_pad_sends_and_the_rest_clicks():
+    rig = Rig("talk")
+    press_pad(rig, TOP)
+    assert rig.others() == ENTER
+    press_pad(rig, MIDDLE)
+    assert rig.others() == ENTER + CLICK
+
+
+def test_a_position_that_arrives_after_the_press_still_counts():
+    rig = Rig("talk")
+    rig.send("touchpad")
+    assert rig.others() == []
+    press_pad(rig, TOP)
+    assert rig.others() == ENTER
+
+
+def test_sending_waits_for_the_last_words():
+    rig = Rig("talk")
+    rig.send("trigger", seconds=1)
+    rig.send(seconds=0.05)
+    rig.out.events.clear()
+    rig.send("touchpad", touch=TOP, seconds=0.1)
+    rig.send(seconds=0.3)
+    assert ENTER[0] not in rig.others()
+    rig.send(seconds=1)
+    assert rig.others()[-2:] == ENTER
+
+
+def test_nothing_is_sent_while_still_talking():
+    rig = Rig("talk")
+    rig.send("trigger", seconds=1)
+    rig.send("trigger", "touchpad", touch=TOP, seconds=0.2)
+    rig.send("trigger", seconds=1)
+    assert ENTER[0] not in rig.others()
+    assert CLICK[0] not in rig.others()
+
+
+def test_the_top_of_the_pad_only_sends_in_talk_mode():
+    rig = Rig()
+    press_pad(rig, TOP)
+    assert rig.others() == CLICK
+
+
+def test_sending_can_be_turned_off():
+    rig = Rig("talk", talk={"send_keys": "none"})
+    press_pad(rig, TOP)
+    assert rig.others() == CLICK

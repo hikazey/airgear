@@ -7,10 +7,20 @@ profile = "mouse"       # the profile to start with
 button = "home"         # hold this button to change to the next profile
 hold_seconds = 0.8      # a shorter press does the button's normal action. Keep this well
                         # below 4: holding Home that long erases the Bluetooth pairing
-profiles = ["mouse", "presentation", "media"]    # the ones to go through, in order
+profiles = ["mouse", "talk", "presentation", "media"]    # the ones to go through, in order
 
 [hold]
 seconds = 0.6           # for the "_hold" actions in the profiles, such as back_hold
+
+# Holding a button set to "dictate" records until you let go, as in the "talk" profile.
+# In the Claude desktop app it uses Claude's own dictation, in other programs Windows'
+# voice typing.
+[talk]
+claude_keys = "ctrl+d"  # starts and stops dictation in Claude
+other_keys = "cmd+h"    # the same elsewhere; "none" to talk in Claude only
+send_keys = "enter"     # pressing the top of the pad sends the message; "none" keeps it
+                        # a click
+send_top = 100          # how far down from the pad's top edge that reaches (it is 315 tall)
 
 [label]
 show = true             # show the name on screen when the profile or air mode changes
@@ -89,6 +99,8 @@ show = true             # an icon by the clock, with a menu: profile, battery, s
 #   a key:    "a", "f5", "page_down", "esc", "media_play_pause"
 #   a combo:  "alt+left", "ctrl+shift+t"
 #   "laser"   see [laser]
+#   "dictate" type what you say while the button is held, see [talk]
+#   "repeat:ctrl+backspace"   press the keys, and again and again while held
 #   "none"
 # "cmd" is the Windows key, or Command on a Mac. All key names:
 # https://pynput.readthedocs.io/en/latest/keyboard.html#pynput.keyboard.Key
@@ -100,6 +112,18 @@ touchpad = "mouse:left" # keep it pressed while moving to drag
 trigger = "none"        # used for scrolling, see [scroll]
 back = "mouse:right"
 back_hold = "cmd+h"     # voice typing in Windows
+home = "cmd"
+volume_up = "media_volume_up"
+volume_down = "media_volume_down"
+
+# The mouse, except that the trigger talks (no drag lock, scrolling or air mouse) and
+# Back deletes words.
+[profiles.talk]
+color = "#0f8b8d"
+pad = "pointer"
+touchpad = "mouse:left"
+trigger = "dictate"
+back = "repeat:ctrl+backspace"    # delete the last word; hold to go on deleting
 home = "cmd"
 volume_up = "media_volume_up"
 volume_down = "media_volume_down"

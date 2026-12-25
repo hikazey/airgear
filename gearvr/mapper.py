@@ -1,10 +1,13 @@
 """Turn decoded packets into mouse and keyboard actions."""
 
+import logging
 import math
+import sys
 from collections.abc import Callable
 
 from pynput import keyboard, mouse
 
+from . import mic
 from .config import SWIPES, ConfigError
 from .decode import BUTTONS, Packet
 from .motion import Motion
@@ -18,6 +21,17 @@ SMOOTH_BELOW = 150  # touchpad units per second; smoothing fades out above this
 MAX_ACCELERATED_SPEED = 3000  # touchpad units per second
 CHORD_SECONDS = 0.12  # how far apart trigger and pad may be pressed to count as together
 LASER = "laser"  # the action that shows the laser dot while held
+DICTATE = "dictate"  # the action that types what you say while held
+REPEAT = "repeat"  # "repeat:keys" presses them again and again while held
+REPEAT_DELAY = 0.4  # seconds held before the second press
+REPEAT_EVERY = 0.12  # and between the ones after it
+CLAUDE = "claude.exe"
+MIC_GAP = 0.3  # seconds; dictation is never started or stopped faster than this
+MIC_POLL = 0.1  # between looks at the microphone
+MIC_SETTLE = 2.0  # the longest Claude is given to open or close it
+MIC_TRIES = 2  # key presses for one press or release of the button, at most
+SEND_WAIT = 0.7  # seconds after talking before sending, for the last words to be typed
+log = logging.getLogger("gearvr.session")  # kept in airgear.log
 
 
 class Output:
@@ -48,13 +62,33 @@ class Output:
         if self._laser:
             self._laser.move(dx, dy)
 
+    def focused_app(self) -> str:
+        """The file name of the program in front, such as "claude.exe". Windows only."""
+        if sys.platform != "win32":
+            return ""
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+        return mic.process_name(pid.value)
+
+    def mic_on(self, app: str) -> bool | None:
+        """Whether that program is recording, or None if that cannot be told."""
+        return mic.recording(app)
+
 
 def parse_action(text: str) -> list:
     """The mouse button or keys to press for a config value, in order."""
     if text == "none":
         return []
-    if text == LASER:
-        return [LASER]
+    if text in (LASER, DICTATE):
+        return [text]
+    if text.startswith("repeat:"):
+        return [REPEAT, *parse_action(text.removeprefix("repeat:"))]
     if text.startswith("mouse:"):
         name = text.removeprefix("mouse:")
         if name not in ("left", "right", "middle"):
@@ -127,6 +161,10 @@ class Mapper:
             for name, p in config["profiles"].items()
         }
         self._hold_seconds = config["hold"]["seconds"]
+        self._claude_keys = parse_action(config["talk"]["claude_keys"])
+        self._other_keys = parse_action(config["talk"]["other_keys"])
+        self._send_keys = parse_action(config["talk"]["send_keys"])
+        self._send_top = config["talk"]["send_top"]
         self._laser_config = config["laser"]
         self.profile = config["profile"]
         self._motion = Motion(self._air["smoothing"], self._air["steadiness"])
@@ -135,6 +173,15 @@ class Mapper:
         self._drag_config = config["drag"]
         self._drag = ""  # "mouse": holding the left button, "keys": adjusting by keyboard
         self._pad_lock, self._air_lock = AxisLock(20), AxisLock(1.5)
+        # Dictation is one key that both starts and stops, so what is wanted is kept
+        # apart from what was last asked for, and checked against the microphone.
+        self._mic_want = self._mic_asked = False
+        self._mic_pending = False  # there may still be a key to press
+        self._mic_seen = False  # the microphone has been seen recording, so can be trusted
+        self._mic_sent = self._mic_checked = -math.inf
+        self._mic_tries = 0
+        self._dictate_keys: list = []  # what started it, and so what stops it
+        self._now = 0.0
         self._reset()
 
     def _reset(self) -> None:
@@ -149,6 +196,10 @@ class Mapper:
         self._tap_since: float | None = None  # when a tap of the drag button began
         self._hold_since: dict[str, float] = {}  # buttons that may still become a hold
         self._laser_button: str | None = None
+        self._dictate_button: str | None = None
+        self._repeats: dict[str, float] = {}  # button -> when to press its keys again
+        self._talked_at = -math.inf
+        self._send_due: float | None = None
         self._motion.restart()
         self._end_touch()
 
@@ -159,13 +210,19 @@ class Mapper:
 
     def release_all(self) -> None:
         self._drop_drag()
-        for name in [*self._held, self._laser_button]:
+        for name in [*self._held, self._laser_button, self._dictate_button]:
             if name:
                 self._release(name)
+        # No more packets may come, so there is no waiting to stop the dictation.
+        if self._mic_asked and self._may_send():
+            self._tap_keys(self._dictate_keys)
+            self._mic_asked = False
+        self._mic_pending = False
         self._reset()
 
     def handle(self, packet: Packet, now: float) -> None:
         """now is in seconds, from any clock that only goes forward."""
+        self._now = now
         for name in BUTTONS:  # fixed order, so simultaneous presses are predictable
             if name in packet.buttons - self._buttons:
                 self._button_down(name, packet, now)
@@ -174,6 +231,8 @@ class Mapper:
         self._buttons = packet.buttons
         if self._click_spot is None and "touchpad" in packet.buttons:
             self._click_spot = packet.touch  # sometimes this arrives after the click
+            if self._click_spot and self._talks("trigger"):
+                self._click_now()
         if self._click_due is not None and now >= self._click_due:
             if not self._drag or self._click_spot:
                 self._click_now()
@@ -185,7 +244,21 @@ class Mapper:
         for name, since in list(self._hold_since.items()):
             if now - since >= self._hold_seconds:
                 del self._hold_since[name]
-                self._tap_keys(self._hold_actions[self.profile][name])
+                keys = self._hold_actions[self.profile][name]
+                if keys == [DICTATE]:
+                    self._start_dictation(name)
+                else:
+                    self._tap_keys(keys)
+
+        for name, due in list(self._repeats.items()):
+            if now >= due:
+                self._repeats[name] = now + REPEAT_EVERY
+                self._tap_keys(self._actions[self.profile][name])
+        if self._mic_pending:
+            self._sync_dictation()
+        if self._send_due is not None and now >= self._send_due and not self._mic_pending:
+            self._send_due = None
+            self._tap_keys(self._send_keys)
 
         if packet.touch is None:
             self._end_touch()
@@ -223,7 +296,9 @@ class Mapper:
         self._drop_drag()
         self._tap_since = None
         self._hold_since.clear()
-        for name in [*self._held, self._laser_button]:
+        self._repeats.clear()
+        self._send_due = None
+        for name in [*self._held, self._laser_button, self._dictate_button]:
             if name:
                 self._release(name)
         self._gesture = "done"  # a finger already on the pad does nothing until lifted
@@ -283,17 +358,27 @@ class Mapper:
             self._scroll["method"] == "hold"
             and name == self._scroll["hold_button"]
             and self._pads[self.profile] == "pointer"
+            and not self._talks(name)
         )
 
+    def _talks(self, name: str) -> bool:
+        return self._actions[self.profile].get(name) == [DICTATE]
+
     def _scroll_held(self) -> bool:
-        return self._scroll["method"] == "hold" and self._scroll["hold_button"] in self._buttons
+        button = self._scroll["hold_button"]
+        return (
+            self._scroll["method"] == "hold"
+            and button in self._buttons
+            and not self._talks(button)
+        )
 
     def _button_down(self, name: str, packet: Packet, now: float) -> None:
         if name == "touchpad":
             self._click_at = packet.touch
             self._click_turn = [0.0, 0.0]
             self._click_spot = packet.touch
-        if self._pads[self.profile] == "pointer":
+        # Not while the trigger talks: a pad click then must not end it.
+        if self._pads[self.profile] == "pointer" and not self._talks("trigger"):
             together = {"trigger", "touchpad"} <= packet.buttons
             if together and (name == "touchpad" or name == "trigger" and self._click_due):
                 self._set_air(not self._in_air)
@@ -301,6 +386,11 @@ class Mapper:
             if name == "touchpad":
                 self._click_due = now + CHORD_SECONDS
                 return
+        if name == "touchpad" and self._talks("trigger") and self._send_keys:
+            self._click_due = now + CHORD_SECONDS  # until it is known where it was pressed
+            if self._click_spot:
+                self._click_now()
+            return
         self._tap_since = None  # another button spoils a tap
         if self._can_drag(name) and packet.buttons == {name}:
             self._tap_since = now
@@ -312,11 +402,23 @@ class Mapper:
         elif not self._only_scrolls(name):
             self._press(name)
 
+    def _sends(self) -> bool:
+        """Whether this pad press is one on its top, which sends instead of clicking."""
+        return (
+            bool(self._send_keys)
+            and self._talks("trigger")
+            and self._click_spot is not None
+            and self._click_spot[1] < self._send_top
+        )
+
     def _click_now(self) -> None:
         """Press the pad's button if that was still waiting for the trigger."""
         if self._click_due is not None:
             self._click_due = None
-            if self._drag:
+            if self._sends():
+                if not self._dictate_button:  # never halfway through talking
+                    self._send_due = max(self._now, self._talked_at + SEND_WAIT)
+            elif self._drag:
                 self._drag_click()
             else:
                 self._press("touchpad")
@@ -347,28 +449,89 @@ class Mapper:
                 self._laser_button = name
                 self._out.laser(True)
             return
+        if keys == [DICTATE]:
+            self._start_dictation(name)
+            return
+        if keys[:1] == [REPEAT]:
+            self._repeats[name] = self._now + REPEAT_DELAY
+            self._tap_keys(keys)
+            return
         self._held[name] = keys
         for key in keys:
             self._out.press(key)
 
     def _release(self, name: str) -> None:
+        self._repeats.pop(name, None)
         if name == self._laser_button:
             self._laser_button = None
             self._out.laser(False)
+        if name == self._dictate_button:
+            self._dictate_button = None
+            self._stop_dictation()
         for key in reversed(self._held.pop(name, [])):
             self._out.release(key)
 
     def _tap(self, name: str) -> None:
-        if self._actions[self.profile][name] != [LASER]:
-            self._tap_keys(self._actions[self.profile][name])
+        self._tap_keys(self._actions[self.profile][name])
 
     def _tap_keys(self, keys: list) -> None:
-        if keys == [LASER]:
-            return
+        if keys in ([LASER], [DICTATE]):
+            return  # these only work while a button is held
+        if keys[:1] == [REPEAT]:
+            keys = keys[1:]
         for key in keys:
             self._out.press(key)
         for key in reversed(keys):
             self._out.release(key)
+
+    def _start_dictation(self, name: str) -> None:
+        if self._dictate_button:
+            return
+        self._dictate_button = name
+        self._send_due = None
+        self._tap_since = None  # no longer a tap, however long tap_seconds is
+        keys = self._claude_keys if self._out.focused_app() == CLAUDE else self._other_keys
+        if keys != self._dictate_keys:
+            self._dictate_keys, self._mic_asked = keys, False
+        self._want_dictation(True)
+
+    def _stop_dictation(self) -> None:
+        self._want_dictation(False)
+        self._talked_at = self._now
+
+    def _want_dictation(self, on: bool) -> None:
+        self._mic_want, self._mic_pending, self._mic_tries = on, True, 0
+        self._mic_checked = -math.inf
+        self._sync_dictation()
+
+    def _may_send(self) -> bool:
+        # Elsewhere Claude's keys mean something else: Ctrl+D closes a terminal.
+        return self._dictate_keys != self._claude_keys or self._out.focused_app() == CLAUDE
+
+    def _sync_dictation(self) -> None:
+        """Press the dictation keys if that is what it takes to get what is wanted."""
+        since = self._now - self._mic_sent
+        if since < MIC_GAP or self._now - self._mic_checked < MIC_POLL:
+            return
+        self._mic_checked = self._now
+        claude = self._dictate_keys == self._claude_keys
+        on = self._out.mic_on(CLAUDE) if claude else None
+        self._mic_seen = self._mic_seen or on is True
+        if on is None:
+            on = self._mic_asked  # nothing to go by but the keys pressed so far
+        elif on != self._mic_asked and since < MIC_SETTLE:
+            return  # still opening or closing, when a key press could get lost
+        elif not self._mic_seen:
+            on = self._mic_asked  # it may be that its recording cannot be seen
+        if on == self._mic_want:
+            self._mic_asked, self._mic_pending = on, False
+        elif self._mic_tries >= MIC_TRIES:
+            self._mic_pending = False
+        elif self._may_send():
+            log.info("Dictation: %s", "start" if self._mic_want else "stop")
+            self._tap_keys(self._dictate_keys)
+            self._mic_asked, self._mic_sent = self._mic_want, self._now
+            self._mic_tries += 1
 
     def _next_profile(self) -> None:
         names = self._switch["profiles"]
