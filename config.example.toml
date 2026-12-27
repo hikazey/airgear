@@ -75,6 +75,7 @@ sensitivity = 35        # screen pixels per degree
 
 [battery]
 warn_below = 15         # percent; a red label says so, at most once an hour
+idle_minutes = 3        # disconnect after this long unused, to save the batteries; 0 = never
 
 [tray]
 show = true             # an icon by the clock, with a menu: profile, battery, start with

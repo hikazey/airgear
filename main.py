@@ -14,7 +14,7 @@ from bleak.exc import BleakError
 
 from gearvr import ble
 from gearvr.decode import BUTTONS, Packet, decode
-from gearvr.idle import LastUse
+from gearvr.idle import IdleTimer, LastUse
 
 # Next to main.py, or to AirGear.exe in the built app.
 APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).parent
@@ -177,6 +177,7 @@ async def run_remote(args) -> int:
             label.show(f"Controller battery low: {level}%", LOW_BATTERY_COLOR)
 
     last_use = LastUse(time.monotonic())
+    idle = IdleTimer(last_use, settings["battery"]["idle_minutes"] * 60)
 
     def on_data(data: bytes) -> None:
         try:
@@ -191,7 +192,7 @@ async def run_remote(args) -> int:
     stop = "Quit in the tray menu" if icon else "Ctrl+C"
     say(f"Settings: {path or 'defaults'}. Profile: {mapper.profile}. {stop} to stop.")
     try:
-        return await use_controller(args, on_data, mapper.release_all, last_use, on_battery)
+        return await use_controller(args, on_data, mapper.release_all, idle, on_battery)
     finally:
         mapper.release_all()
         label.close()
@@ -207,7 +208,7 @@ def complain(message: str) -> int:
     return 1
 
 
-async def use_controller(args, on_data, on_lost=lambda: None, last_use=None,
+async def use_controller(args, on_data, on_lost=lambda: None, idle=None,
                          on_battery=lambda level: None) -> int:
     say("Looking for the controller. Press a button on it to wake it.")
     device = await ble.find_controller(args.address, args.timeout)
@@ -218,7 +219,7 @@ async def use_controller(args, on_data, on_lost=lambda: None, last_use=None,
         receive = recorder(file, on_data) if file else on_data
         try:
             async with asyncio.timeout(args.seconds):
-                await stay_connected(device, receive, on_lost, args.timeout, last_use, on_battery)
+                await stay_connected(device, receive, on_lost, args.timeout, idle, on_battery)
         except TimeoutError:
             pass  # --seconds is up
     return 0
@@ -236,26 +237,36 @@ def recorder(file, on_data):
 
 
 async def stay_connected(device, on_data, on_lost, timeout: float,
-                         last_use: LastUse | None, on_battery=lambda level: None) -> None:
-    """Connect, and reconnect whenever the connection is lost, until cancelled."""
+                         idle: IdleTimer | None, on_battery=lambda level: None) -> None:
+    """Connect, and reconnect whenever the connection is lost, until cancelled.
+    With an idle timer, also disconnect while the controller is not used."""
     problem = None  # the last one printed, so a sleeping controller is reported once
     while True:
+        resting = False
         try:
             async with ble.Controller(device, on_data, timeout, on_battery) as controller:
                 say(f"Connected to {device.name}.")
                 problem = None
-                if last_use:
-                    last_use.time = time.monotonic()
-                await controller.disconnected.wait()
-            if last_use:
+                if idle:
+                    resting = await idle.wait(controller.disconnected)
+                else:
+                    await controller.disconnected.wait()
+            if idle and not resting:
                 log_file.info("Connection lost %.1f minutes after the controller was last used.",
-                              (time.monotonic() - last_use.time) / 60)
+                              (time.monotonic() - idle.last_use.time) / 60)
             new_problem = "Connection lost. Press a button on the controller if it went to sleep."
         except TimeoutError:
             new_problem = "No answer yet. Press a button on the controller to wake it."
         except (BleakError, OSError) as e:
             new_problem = f"Connection failed, retrying: {e}"
         on_lost()
+        if resting:
+            rest = idle.next_rest()
+            say("Disconnected the unused controller to save its batteries. "
+                f"Connecting again is possible in {rest / 60:.0f} min.")
+            problem = None
+            await asyncio.sleep(rest)
+            continue
         if new_problem != problem:
             say(new_problem)
             problem = new_problem

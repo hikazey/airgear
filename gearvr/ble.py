@@ -34,7 +34,7 @@ CMD_LOW_POWER_OFF = b"\x07\x00"
 KEEP_ALIVE_SECONDS = 10
 BATTERY_SECONDS = 300  # how often to read the battery level again
 # Keep-alives or not, the controller sleeps and disconnects after about 5 minutes without
-# use. A button press wakes it.
+# use. A button press wakes it. The app does not rely on that, see idle.py.
 
 
 @dataclass

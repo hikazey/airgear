@@ -68,6 +68,8 @@ def _check(config: dict) -> None:
     color("laser.color", config["laser"]["color"])
     if not 0 <= config["battery"]["warn_below"] <= 100:
         raise ConfigError("battery.warn_below must be between 0 and 100")
+    if config["battery"]["idle_minutes"] < 0:
+        raise ConfigError("battery.idle_minutes must be 0 or more")
     color("drag.color", config["drag"]["color"])
     choice("drag.button", config["drag"]["button"], (*BUTTONS, "none"))
     choice("profile", config["profile"], config["profiles"])

@@ -49,9 +49,11 @@ the battery is low. Its menu shows the connection and battery, changes the profi
 has **Start with Windows**, which then starts the app at login without a console
 window. Only one copy runs at a time; a second one says so and stops.
 
-The controller goes to sleep by itself after about 5 minutes lying unused, which saves
-its batteries (two AAAs, rated for about 80 hours of use). Press any button to wake it;
-the app reconnects by itself within a few seconds.
+After 3 minutes unused, the app disconnects so that the controller can sleep, which
+saves its batteries (two AAAs, rated for about 80 hours of use). The app then leaves it
+alone for a minute, or up to 5 if it finds it still awake. After that, press any button
+to wake it and the app reconnects by itself. To connect sooner, restart the app.
+`idle_minutes` under `[battery]` changes the 3 minutes; 0 turns this off.
 
 What the app shows while connecting and reconnecting is also written, with the time,
 to `airgear.log` next to `main.py`.

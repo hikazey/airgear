@@ -1,7 +1,11 @@
 import asyncio
+from types import SimpleNamespace
+
 import pytest
 
-from gearvr import ble
+import main
+from gearvr import ble, idle
+from gearvr.idle import IdleTimer, LastUse
 
 class FakeClient:
     """Stands in for BleakClient. Records commands; can fail to connect."""
@@ -51,3 +55,34 @@ def test_failed_connection_is_cleaned_up(controller):
     with pytest.raises(TimeoutError):
         asyncio.run(run())
     assert controller._client.closed
+
+
+def test_idle_controller_is_stopped_and_left_alone(monkeypatch):
+    clients, rests = [], []
+
+    class Client(FakeClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            clients.append(self)
+
+    class Timer(IdleTimer):
+        def next_rest(self):
+            rests.append(super().next_rest())
+            return 0.05
+
+    monkeypatch.setattr(ble, "BleakClient", Client)
+    monkeypatch.setattr(idle, "UNUSED_AFTER_REST", 0.05)
+    device = SimpleNamespace(name="controller")
+    lost = []
+
+    async def run():
+        async with asyncio.timeout(0.5):
+            await main.stay_connected(device, lambda _: None, lambda: lost.append(1), 1,
+                                      Timer(LastUse(0), 0.1))
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(run())
+    assert rests[:2] == [60, 120]
+    assert len(lost) >= 2  # held buttons are let go
+    assert clients[0].sent[-1] == ble.CMD_STOP
+    assert clients[0].closed

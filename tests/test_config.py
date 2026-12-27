@@ -40,6 +40,7 @@ def test_new_profile(tmp_path):
     ('[air]\ncolor = "green"', "air.color"),
     ('[profiles.mouse]\nhome_hold = "a"', "changes the profile"),
     ("[battery]\nwarn_below = 120", "battery.warn_below"),
+    ("[battery]\nidle_minutes = -1", "battery.idle_minutes"),
     ('[laser]\ncolor = "red"', "laser.color"),
     ("pointer = 3", "wrong type"),
     ("not toml", "config.toml"),
